@@ -52,6 +52,29 @@ class InventarioTest(unittest.TestCase):
             if location:svc.mover(m,location,'Preparação do teste')
             db.session.commit();return m.id
 
+    def test_avaria_de_entrega_acompanhamento(self):
+        ident = self.moto(location='PATIO')
+        with self.app.app_context():
+            moto = db.session.get(MotoEstoque, ident)
+            svc.saida(moto, 'Cliente', 'Entrega', 'Consultor', entrega_cliente=True)
+            db.session.commit()
+        path = '/patio/avarias'
+        self.assertIn('Avarias · Motos com clientes', self.c.get('/patio').text)
+        response = self.post(path, chassi=vin(1), cliente='Cliente teste',
+                             observacao='Carenagem · OS 123 · pedido 456')
+        self.assertIn('OS 123', response.text)
+        self.assertIn('pedido 456', self.c.get(path + '?q=456').text)
+        self.post(path, chassi=vin(1), cliente='Cliente teste', observacao='Duplicada')
+        with self.app.app_context():
+            caso = db.session.scalars(select(AvariaEntrega)).one()
+            self.assertEqual(caso.status, 'COM_CLIENTE')
+            caso_id = caso.id
+            self.assertFalse(db.session.get(MotoEstoque, ident).presenca_confirmada)
+        self.post(path, caso_id=caso_id, status='RETORNOU', observacao='Peça chegou · OS 123')
+        response = self.post(path, caso_id=caso_id, status='CONCLUIDO', observacao='Reparo finalizado')
+        self.assertIn('Reparo finalizado', response.text)
+        self.assertIn('Nenhuma avaria', self.c.get(path + '?status=COM_CLIENTE').text)
+
     def test_informacoes_opcionais_oficina(self):
         ident=self.moto(location='OFICINA')
         path=f'/patio/motos/{ident}/acao'

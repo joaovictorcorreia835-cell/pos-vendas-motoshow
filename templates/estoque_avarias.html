@@ -1,0 +1,69 @@
+{% extends 'estoque_base.html' %}
+{% block estoque %}
+<div class="page-title">
+    <h2>Avarias em motos entregues</h2>
+    <a class="btn btn-outline-info" href="{{url_for('patio.listagem')}}">Voltar ao estoque</a>
+</div>
+{% set pode_editar = papel_estoque in ['ADMIN','GESTOR','OPERADOR','ESTOQUE_MOTOS'] %}
+{% if pode_editar %}
+<section class="panel">
+    <h2>Cadastrar avaria</h2>
+    <form method="post" action="{{url_for('inventario.salvar_avaria')}}">
+        <input type="hidden" name="csrf" value="{{csrf}}">
+        <label>Chassi da moto entregue<input name="chassi" maxlength="17" required></label>
+        <label>Cliente<input name="cliente" maxlength="150" required></label>
+        <label>Observação
+            <textarea name="observacao" rows="3" maxlength="5000" required
+                placeholder="Descreva a avaria e anote as peças, o nº da OS e o nº do pedido quando disponíveis"></textarea>
+        </label>
+        <button class="btn btn-primary">Cadastrar avaria</button>
+    </form>
+</section>
+{% endif %}
+<form method="get" class="panel monthly-selector">
+    <label>Buscar<input name="q" value="{{request.args.get('q','')}}" placeholder="Chassi, cliente, OS ou pedido"></label>
+    <label>Unidade<select name="unidade">
+        <option value="">Todas</option>
+        {% for unidade in unidades_estoque %}
+        <option value="{{unidade.nome}}" {{'selected' if request.args.get('unidade')==unidade.nome}}>{{unidade.nome}}</option>
+        {% endfor %}
+    </select></label>
+    <label>Status<select name="status">
+        <option value="">Todos</option>
+        {% for codigo, rotulo in status_avarias.items() %}
+        <option value="{{codigo}}" {{'selected' if request.args.get('status')==codigo}}>{{rotulo}}</option>
+        {% endfor %}
+    </select></label>
+    <button class="btn btn-primary">Filtrar</button>
+</form>
+<section class="panel">
+    <h2>Acompanhamento</h2>
+    {% for caso in casos %}
+    <article class="panel">
+        <h3>{{caso.moto.modelo}} · {{caso.cliente}}</h3>
+        <p>{{caso.moto.chassi_normalizado}} · {{caso.criado_em.strftime('%d/%m/%Y')}}</p>
+        {% if pode_editar and caso.status != 'CONCLUIDO' %}
+        <form method="post" action="{{url_for('inventario.salvar_avaria')}}">
+            <input type="hidden" name="csrf" value="{{csrf}}">
+            <input type="hidden" name="caso_id" value="{{caso.id}}">
+            <label>Status<select name="status">
+                <option value="{{caso.status}}">{{status_avarias[caso.status]}}</option>
+                {% if caso.status == 'COM_CLIENTE' %}
+                <option value="RETORNOU">{{status_avarias.RETORNOU}}</option>
+                {% else %}
+                <option value="CONCLUIDO">{{status_avarias.CONCLUIDO}}</option>
+                {% endif %}
+            </select></label>
+            <label>Observação<textarea name="observacao" rows="3" maxlength="5000" required>{{caso.observacao}}</textarea></label>
+            <button class="btn btn-primary">Salvar acompanhamento</button>
+        </form>
+        {% else %}
+        <p>{{status_avarias[caso.status]}}</p>
+        <p style="white-space: pre-wrap">{{caso.observacao}}</p>
+        {% endif %}
+    </article>
+    {% else %}
+    <p>Nenhuma avaria para os filtros selecionados.</p>
+    {% endfor %}
+</section>
+{% endblock %}

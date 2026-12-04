@@ -37,6 +37,8 @@ def mutacao(minimo):
                 if request.accept_mimetypes.best=='application/json':
                     return jsonify(error=message),409
                 flash(message,'danger')
+                if request.endpoint == 'inventario.salvar_avaria':
+                    return redirect(url_for('inventario.avarias'))
                 return redirect(request.path if request.method=='GET' else url_for('inventario.inventarios') if '/inventarios' in request.path else url_for('inventario.mestre'))
             except Exception:
                 db.session.rollback()
@@ -495,3 +497,84 @@ def oficina():
         abort(400, description='Selecione ate 367 dias, sem datas futuras.')
     dados=svc.acompanhamento_oficina(inicio,fim,request.args.get('unidade',''))
     return render('estoque_oficina.html',dados=dados,inicio=inicio,fim=fim)
+
+STATUS_AVARIAS = {
+    'COM_CLIENTE': 'Com o cliente',
+    'RETORNOU': 'Retornou para reparo',
+    'CONCLUIDO': 'Concluído',
+}
+
+
+def consulta_avarias():
+    query = acesso.escopo(select(AvariaEntrega), AvariaEntrega)
+    if unidade := request.args.get('unidade'):
+        query = query.where(AvariaEntrega.unidade_id.in_(
+            select(UnidadeEstoque.id).where(UnidadeEstoque.nome == unidade)))
+    return query
+
+
+@bp.app_context_processor
+def contexto_avarias():
+    return {'total_avarias': total_avarias}
+
+
+def total_avarias():
+    pendentes = consulta_avarias().where(AvariaEntrega.status == 'COM_CLIENTE')
+    return db.session.scalar(select(db.func.count()).select_from(pendentes.subquery()))
+
+
+@bp.get('/avarias')
+def avarias():
+    query = consulta_avarias().join(AvariaEntrega.moto)
+    if termo := request.args.get('q', '').strip():
+        query = query.where(db.or_(
+            AvariaEntrega.cliente.icontains(termo, autoescape=True),
+            AvariaEntrega.observacao.icontains(termo, autoescape=True),
+            MotoEstoque.chassi_normalizado.icontains(termo, autoescape=True)))
+    if status := request.args.get('status'):
+        query = query.where(AvariaEntrega.status == status)
+    casos = db.session.scalars(query.options(selectinload(AvariaEntrega.moto)).order_by(
+        AvariaEntrega.status != 'COM_CLIENTE', AvariaEntrega.id.desc())).all()
+    return render('estoque_avarias.html', casos=casos, status_avarias=STATUS_AVARIAS)
+
+
+@bp.post('/avarias')
+@mutacao('OPERADOR')
+def salvar_avaria():
+    destino = redirect(url_for('inventario.avarias'))
+    observacao = request.form.get('observacao', '').strip()
+    if not observacao or len(observacao) > 5000:
+        raise ValueError('Informe uma observação de até 5.000 caracteres.')
+
+    ident = request.form.get('caso_id', type=int)
+    if ident is not None:
+        caso = db.session.scalar(acesso.escopo(select(AvariaEntrega), AvariaEntrega)
+            .where(AvariaEntrega.id == ident).with_for_update())
+        if caso is None:
+            abort(404)
+        status = request.form.get('status')
+        if status not in STATUS_AVARIAS:
+            raise ValueError('Informe um status válido.')
+        if status != caso.status:
+            proximo_status = {'COM_CLIENTE': 'RETORNOU', 'RETORNOU': 'CONCLUIDO'}
+            if proximo_status.get(caso.status) != status:
+                raise ValueError('Registre o retorno antes de concluir o reparo.')
+        caso.status = status
+        caso.observacao = observacao
+    else:
+        cliente = request.form.get('cliente', '').strip()
+        if not cliente or len(cliente) > 150:
+            raise ValueError('Informe o nome do cliente com até 150 caracteres.')
+        chassi = svc.normalizar_chassi(request.form.get('chassi'))
+        moto = db.session.scalar(acesso.escopo(select(MotoEstoque), MotoEstoque)
+            .where(MotoEstoque.chassi_normalizado == chassi).with_for_update())
+        if not moto or not moto.saida_fisica_confirmada:
+            raise ValueError('Informe o chassi de uma moto com saída física registrada.')
+        if db.session.scalar(select(AvariaEntrega.id).where(
+            AvariaEntrega.moto_id == moto.id, AvariaEntrega.status != 'CONCLUIDO').limit(1)):
+            raise ValueError('Esta moto já tem uma avaria em acompanhamento.')
+        db.session.add(AvariaEntrega(
+            moto_id=moto.id, unidade_id=moto.unidade_id, cliente=cliente, observacao=observacao))
+
+    flash('Acompanhamento da avaria salvo.', 'success')
+    return destino
