@@ -237,3 +237,14 @@ def proteger_item(mapper, connection, target):
 
 for cls in (UnidadeEstoque, LocalEstoque, PoliticaEstoque, PapelEstoque, MotoEstoque, InventarioMoto, InventarioMotoItem, MovimentacaoMoto, DivergenciaMoto, TransferenciaMoto, ImportacaoEstoque):
     cls.__table__.info['inventario'] = True
+
+
+class AvariaEntrega(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    moto_id = db.Column(db.Integer, db.ForeignKey('moto_estoque.id'), nullable=False, index=True)
+    unidade_id = db.Column(db.Integer, db.ForeignKey('unidade_estoque.id'), nullable=False)
+    cliente = db.Column(db.String(150), nullable=False)
+    observacao = db.Column(db.Text, nullable=False)
+    status = db.Column(db.String(20), nullable=False, default='COM_CLIENTE')
+    criado_em = db.Column(db.DateTime, nullable=False, default=agora)
+    moto = db.relationship('MotoEstoque')

@@ -6,7 +6,7 @@ from inventario_models import UnidadeEstoque, MotoEstoque, InventarioMoto, Diver
 
 PERFIS = ('ADMIN', 'GESTOR', 'OPERADOR', 'ESTOQUE_MOTOS', 'CONSULTA_OFICINA')
 LEITURA = {
-    'inventario.mestre_pdf',
+    'inventario.mestre_pdf', 'inventario.avarias',
     'inventario.oficina', 'patio.listagem', 'inventario.mestre', 'inventario.ficha', 'inventario.localizar',
     'inventario.api_localizar', 'inventario.inventarios', 'inventario.contagem',
     'inventario.divergencias', 'inventario.pdv', 'inventario.relatorio',
@@ -14,7 +14,7 @@ LEITURA = {
     'minha_senha', 'logout',
 }
 ESCRITA = {
-    'patio.atualizar_localizacao', 'inventario.acao_moto', 'inventario.novo_inventario',
+    'patio.atualizar_localizacao', 'inventario.salvar_avaria', 'inventario.acao_moto', 'inventario.novo_inventario',
     'inventario.conferir', 'inventario.resolver', 'inventario.receber_transferencia',
     'inventario.massa', 'minha_senha', 'logout',
 }
