@@ -34,6 +34,10 @@ class Usuario(db.Model):
         return self.id != 1 and self.perfil == 'ESTOQUE_MOTOS'
 
     @property
+    def loja_exclusiva(self):
+        return self.id != 1 and self.perfil == 'LOJA'
+
+    @property
     def administrador(self):
         # A conta inicial conserva a administração; cadastros seguintes são operadores.
         return self.id == 1 or self.perfil == 'ADMIN'
