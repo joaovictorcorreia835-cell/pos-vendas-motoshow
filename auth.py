@@ -9,6 +9,8 @@ from flask import request, session, redirect, url_for, render_template, jsonify,
 from werkzeug.security import generate_password_hash, check_password_hash
 from models import db, Usuario
 
+ACESSOS_LOJA = (('motoshow.parauapebas','Parauapebas'),('motoshow.maraba','MOTOSHOW MARABA'),('motoshow.imperatriz','MOTOSHOW IMPERATRIZ'),('motoshow.balsas','MOTOSHOW BALSAS'),('motoshow.palmas','MOTOSHOW PALMAS'),('motoshow.belem','MOTOSHOW BELEM'),('motoshow.castanhal','MOTOSHOW CASTANHAL'),('motoshow.tailandia','MOTOSHOW TAILANDIA'),('motoshow.ananindeua','MOTOSHOW ANANINDEUA'),('motoshow.ceilandia','MOTOSHOW CEILANDIA'),('motoshow.unai','MOTOSHOW UNAI'),('motoshow.jardim.botanico','MOTOSHOW JARDIM BOTANICO'),('motoshow.formosa','MOTOSHOW FORMOSA'),('motoshow.luziania','MOTOSHOW LUZIANIA'),('motoshow.barreiras','MOTOSHOW BARREIRAS'))
+
 
 def configure_auth(app):
     with app.app_context():
@@ -19,6 +21,13 @@ def configure_auth(app):
                 raise RuntimeError('A senha inicial deve ter pelo menos 12 caracteres.')
             db.session.add(Usuario(login=name,senha_hash=generate_password_hash(password)))
             db.session.commit()
+        from inventario_models import UnidadeEstoque
+        password_hash=os.environ.get('LOJAS_SENHA_HASH','')
+        for login,nome_unidade in ACESSOS_LOJA:
+            unit=db.session.scalar(db.select(UnidadeEstoque).where(UnidadeEstoque.nome==nome_unidade,UnidadeEstoque.ativo.is_(True)))
+            if password_hash and unit and not db.session.scalar(db.select(Usuario.id).where(Usuario.login==login)):
+                db.session.add(Usuario(login=login,nome=nome_unidade,perfil='OPERADOR',unidade_id=unit.id,senha_hash=password_hash))
+        db.session.commit()
 
     @app.before_request
     def require_login():
