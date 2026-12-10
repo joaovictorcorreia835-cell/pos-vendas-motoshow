@@ -129,7 +129,7 @@ def create_app(database=None):
         from types import SimpleNamespace
         config=db.session.get(Configuracao,1)
         unidade_atual=session.get('unidade_atual') or config.unidade
-        return dict(menus=MENUS,tipos=TIPOS,statuses=STATUS,categorias=CATEGORIAS,consultores=db.session.scalars(db.select(Consultor)).all(),mecanicos=db.session.scalars(db.select(Mecanico)).all(),config=SimpleNamespace(unidade=unidade_atual),consultores_mensais=db.session.execute(db.select(FaturamentoConsultor.codigo,FaturamentoConsultor.nome).distinct()).all(),unidades=sorted(set(db.session.scalars(db.select(Passagem.unidade).distinct()).all()+db.session.scalars(db.select(FaturamentoMensal.unidade).distinct()).all()+db.session.scalars(db.select(Pedido.unidade).distinct()).all()+db.session.scalars(db.select(UnidadeEstoque.nome)).all()+[config.unidade])),csrf=session['csrf'])
+        return dict(menus=MENUS,tipos=TIPOS,statuses=STATUS,categorias=CATEGORIAS,consultores=db.session.scalars(db.select(Consultor)).all(),mecanicos=db.session.scalars(db.select(Mecanico)).all(),config=SimpleNamespace(unidade=unidade_atual),consultores_mensais=db.session.execute(db.select(FaturamentoConsultor.codigo,FaturamentoConsultor.nome).distinct()).all(),unidades=sorted(set(db.session.scalars(db.select(Passagem.unidade).distinct()).all()+db.session.scalars(db.select(FaturamentoMensal.unidade).distinct()).all()+db.session.scalars(db.select(Pedido.unidade).distinct()).all()+db.session.scalars(db.select(UnidadeEstoque.nome).where(UnidadeEstoque.ativo.is_(True))).all()+[config.unidade])),csrf=session['csrf'])
     from indicadores import prazo
     app.jinja_env.globals['prazo_registro']=prazo
     @app.before_request
