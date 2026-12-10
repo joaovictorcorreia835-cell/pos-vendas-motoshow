@@ -25,8 +25,11 @@ def configure_auth(app):
         password_hash=os.environ.get('LOJAS_SENHA_HASH','')
         for login,nome_unidade in ACESSOS_LOJA:
             unit=db.session.scalar(db.select(UnidadeEstoque).where(UnidadeEstoque.nome==nome_unidade,UnidadeEstoque.ativo.is_(True)))
-            if password_hash and unit and not db.session.scalar(db.select(Usuario.id).where(Usuario.login==login)):
-                db.session.add(Usuario(login=login,nome=nome_unidade,perfil='OPERADOR',unidade_id=unit.id,senha_hash=password_hash))
+            user=db.session.scalar(db.select(Usuario).where(Usuario.login==login))
+            if password_hash and unit and not user:
+                db.session.add(Usuario(login=login,nome=nome_unidade,perfil='LOJA',unidade_id=unit.id,senha_hash=password_hash))
+            elif user and user.id!=1:
+                user.nome=nome_unidade;user.perfil='LOJA';user.unidade_id=unit.id;user.versao+=1
         db.session.commit()
 
     @app.before_request
@@ -62,12 +65,16 @@ def configure_auth(app):
         """Abre as telas analiticas na cidade escolhida apos o login."""
         endpoints={'dashboard','dashboard_data','listagem','mensal.painel','pedidos.listagem',
             'gerencial.painel','central.painel','central.api','central.relatorio','patio.listagem'}
-        if not g.usuario or g.usuario.estoque_exclusivo or request.method not in ('GET','HEAD') or request.endpoint not in endpoints:
+        if not g.usuario or request.method not in ('GET','HEAD') or request.endpoint not in endpoints:
             return
         unit=session.get('unidade_atual')
-        if not unit or any(key=='unidade' for key,_ in parse_qsl(request.query_string.decode('utf-8'),keep_blank_values=True)):
+        if not unit:
             return
         params=parse_qsl(request.query_string.decode('utf-8'),keep_blank_values=True)
+        if g.usuario.loja_exclusiva:
+            params=[(key,value) for key,value in params if key!='unidade']
+        elif any(key=='unidade' for key,_ in params):
+            return
         return redirect(request.path+'?'+urlencode(params+[('unidade',unit)]))
 
     @app.context_processor
