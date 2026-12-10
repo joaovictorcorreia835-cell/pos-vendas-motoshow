@@ -72,6 +72,8 @@ def configure_auth(app):
             return
         params=parse_qsl(request.query_string.decode('utf-8'),keep_blank_values=True)
         if g.usuario.loja_exclusiva:
+            if any(key=='unidade' and value==unit for key,value in params):
+                return
             params=[(key,value) for key,value in params if key!='unidade']
         elif any(key=='unidade' for key,_ in params):
             return
