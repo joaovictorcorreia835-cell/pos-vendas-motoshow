@@ -168,7 +168,7 @@ def configure_auth(app):
                     target='/'
                 session.update(selecionar_usuario_id=user.id,selecionar_usuario_versao=user.versao,
                     login_destino='/patio' if user.estoque_exclusivo else target,csrf=secrets.token_hex(24))
-                if user.estoque_exclusivo:
+                if user.estoque_exclusivo or user.loja_exclusiva:
                     from inventario_models import UnidadeEstoque
                     unit=db.session.get(UnidadeEstoque,user.unidade_id)
                     if not unit or not unit.ativo:
@@ -176,7 +176,7 @@ def configure_auth(app):
                     else:
                         session.update(usuario_id=user.id,usuario_versao=user.versao,unidade_atual=unit.nome)
                         session.pop('selecionar_usuario_id',None);session.pop('selecionar_usuario_versao',None)
-                        return redirect('/patio')
+                        return redirect('/patio' if user.estoque_exclusivo else target)
                 else:
                     return redirect(url_for('selecionar_unidade'))
             if user and not blocked:
