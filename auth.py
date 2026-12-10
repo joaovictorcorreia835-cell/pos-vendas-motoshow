@@ -4,7 +4,7 @@ import secrets
 import re
 from sqlalchemy.exc import IntegrityError
 from datetime import datetime, timedelta
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlencode, parse_qsl
 from flask import request, session, redirect, url_for, render_template, jsonify, abort, g, flash
 from werkzeug.security import generate_password_hash, check_password_hash
 from models import db, Usuario
@@ -27,7 +27,7 @@ def configure_auth(app):
         if g.usuario and (not g.usuario.ativo or session.get('usuario_versao')!=g.usuario.versao):
             g.usuario=None
             session.clear()
-        if request.endpoint in ['login','static','healthz']:
+        if request.endpoint in ['login','selecionar_unidade','static','healthz']:
             return
         if not g.usuario:
             if request.path.startswith('/api/') or request.endpoint=='inventario.api_localizar':
@@ -47,6 +47,19 @@ def configure_auth(app):
         if denied is not None:return denied
         if request.endpoint in ['cadastrar_usuario','atualizar_usuario','backup','restaurar','importacao_inicial','backup_relatorios'] and not g.usuario.administrador:
             abort(403)
+
+    @app.before_request
+    def aplicar_unidade_da_sessao():
+        """Abre as telas analiticas na cidade escolhida apos o login."""
+        endpoints={'dashboard','dashboard_data','listagem','mensal.painel','pedidos.listagem',
+            'gerencial.painel','central.painel','central.api','central.relatorio','patio.listagem'}
+        if not g.usuario or g.usuario.estoque_exclusivo or request.method not in ('GET','HEAD') or request.endpoint not in endpoints:
+            return
+        unit=session.get('unidade_atual')
+        if not unit or any(key=='unidade' for key,_ in parse_qsl(request.query_string.decode('utf-8'),keep_blank_values=True)):
+            return
+        params=parse_qsl(request.query_string.decode('utf-8'),keep_blank_values=True)
+        return redirect(request.path+'?'+urlencode(params+[('unidade',unit)]))
 
     @app.context_processor
     def usuarios_context():
@@ -133,13 +146,23 @@ def configure_auth(app):
             if user and user.ativo and valid and not blocked:
                 user.tentativas=0; user.bloqueado_ate=None; db.session.commit()
                 session.clear(); session.permanent=True
-                session.update(usuario_id=user.id,usuario_versao=user.versao,csrf=secrets.token_hex(24))
                 target=request.args.get('next','/')
-                if user.estoque_exclusivo:target='/patio'
                 parsed=urlsplit(target)
                 if parsed.scheme or parsed.netloc or not target.startswith('/') or target.startswith('//') or '\\' in target:
                     target='/'
-                return redirect(target)
+                session.update(selecionar_usuario_id=user.id,selecionar_usuario_versao=user.versao,
+                    login_destino='/patio' if user.estoque_exclusivo else target,csrf=secrets.token_hex(24))
+                if user.estoque_exclusivo:
+                    from inventario_models import UnidadeEstoque
+                    unit=db.session.get(UnidadeEstoque,user.unidade_id)
+                    if not unit or not unit.ativo:
+                        session.clear(); error='Este acesso nao possui uma unidade ativa vinculada.'
+                    else:
+                        session.update(usuario_id=user.id,usuario_versao=user.versao,unidade_atual=unit.nome)
+                        session.pop('selecionar_usuario_id',None);session.pop('selecionar_usuario_versao',None)
+                        return redirect('/patio')
+                else:
+                    return redirect(url_for('selecionar_unidade'))
             if user and not blocked:
                 user.tentativas+=1
                 if user.tentativas>=5:
@@ -147,6 +170,31 @@ def configure_auth(app):
                 db.session.commit()
             error='Usuário ou senha inválidos. Após várias tentativas, aguarde 15 minutos.'
         return render_template('login.html',error=error),401 if error else 200
+
+    @app.route('/selecionar-unidade',methods=['GET','POST'])
+    def selecionar_unidade():
+        from inventario_models import UnidadeEstoque
+        autenticado=bool(g.usuario)
+        user=g.usuario if autenticado else db.session.get(Usuario,session.get('selecionar_usuario_id'))
+        versao=user.versao if autenticado and user else session.get('selecionar_usuario_versao')
+        if not user or not user.ativo or user.versao!=versao:
+            session.clear()
+            return redirect(url_for('login'))
+        units=db.session.scalars(db.select(UnidadeEstoque).where(UnidadeEstoque.ativo.is_(True)).order_by(UnidadeEstoque.nome)).all()
+        if request.method=='POST':
+            unit=db.session.get(UnidadeEstoque,request.form.get('unidade_id',type=int))
+            if not unit or not unit.ativo:
+                return render_template('selecionar_unidade.html',unidades=units,error='Selecione uma cidade valida.'),400
+            target='/' if autenticado else session.get('login_destino','/')
+            session.clear();session.permanent=True
+            session.update(usuario_id=user.id,usuario_versao=user.versao,unidade_atual=unit.nome,csrf=secrets.token_hex(24))
+            parsed=urlsplit(target)
+            if parsed.scheme or parsed.netloc or not target.startswith('/') or target.startswith('//') or '\\' in target:
+                target='/'
+            separator='&' if '?' in target else '?'
+            return redirect(target+separator+urlencode({'unidade':unit.nome}))
+        return render_template('selecionar_unidade.html',unidades=units,error=None)
+
 
     app.config['DUMMY_PASSWORD_HASH']=generate_password_hash(secrets.token_urlsafe(24))
 
