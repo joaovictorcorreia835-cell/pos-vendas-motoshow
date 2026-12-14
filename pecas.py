@@ -41,6 +41,27 @@ def image(upload):
         logger.warning('Upload de imagem rejeitado: MIME incompatível com assinatura')
         raise ValueError('O tipo declarado não corresponde ao conteúdo da imagem.')
     return raw,detected
+
+def extrair_cadastro_pdf(upload):
+    """Extrai apenas campos mestre; nunca importa saldo, localizacao ou contagem."""
+    import re
+    import pymupdf
+    rows=[]
+    document=pymupdf.open(stream=upload.read(),filetype='pdf')
+    try:
+        for page in document:
+            lines={}
+            for x,y,_,_,text,*_ in page.get_text('words'):
+                lines.setdefault(round(y,1),[]).append((x,text))
+            for line in lines.values():
+                line.sort()
+                code=next((text for x,text in line if x<60 and re.fullmatch(r'\d{1,8}',text)),None)
+                reference=' '.join(text for x,text in line if 60<=x<130).strip()
+                description=' '.join(text for x,text in line if 130<=x<278).strip()
+                if code and re.fullmatch(r'[A-Z0-9]{8,}',reference) and description:
+                    rows.append((code,reference,description))
+    finally: document.close()
+    return rows
 @bp.get('/')
 def painel():
     pode(); inv=active(); total=db.session.scalar(select(func.count()).select_from(PecaMestre).where(PecaMestre.ativo.is_(True))) or 0
@@ -48,6 +69,27 @@ def painel():
     reference=db.session.scalar(select(func.coalesce(func.sum(PecaMestre.saldo_referencia),0))) or 0
     physical=db.session.scalar(select(func.coalesce(func.sum(ContagemPeca.quantidade),0)).where(ContagemPeca.inventario_id==inv.id)) if inv else 0
     return render_template('pecas_inventario.html',page='estoque-pecas',tab='painel',inv=inv,total=total,counted=counted,reference=reference,physical=physical,rows=[])
+@bp.route('/importar-cadastro',methods=['GET','POST'])
+def importar_cadastro():
+    pode('GESTOR')
+    if request.method=='POST':
+        files=[item for item in request.files.getlist('arquivos') if item and item.filename]
+        if not files: flash('Selecione ao menos um PDF de inventário.','danger');return redirect(url_for('.importar_cadastro'))
+        try:
+            extracted=[row for file in files for row in extrair_cadastro_pdf(file)]
+            unique={code:(reference,description) for code,reference,description in extracted}
+            codes=set(db.session.scalars(select(PecaMestre.codigo)).all())
+            refs=set(db.session.scalars(select(PecaMestre.codigo_barras).where(PecaMestre.codigo_barras.is_not(None))).all())
+            imported=skipped=0; source=', '.join(file.filename[:120] for file in files)
+            for code,(reference,description) in unique.items():
+                if code in codes or reference in refs: skipped+=1;continue
+                part=PecaMestre(codigo=code,codigo_barras=reference,descricao=description[:255],saldo_referencia=0,observacao='Origem: '+source+'; saldo, localização e quantidade não importados.',criado_por=g.usuario.login)
+                db.session.add(part);db.session.flush();audit('IMPORTAÇÃO DE CADASTRO DE PEÇA',part,novo={'codigo':code,'referencia':reference,'origem':source});codes.add(code);refs.add(reference);imported+=1
+            db.session.commit();flash(f'Importação concluída: {imported} cadastros inseridos; {skipped} duplicados ignorados.','success')
+        except Exception:
+            db.session.rollback();logger.exception('Falha na importação de cadastro de peças');flash('Não foi possível processar os PDFs. Nenhum cadastro foi importado.','danger')
+        return redirect(url_for('.importar_cadastro'))
+    return render_template('pecas_importar.html',page='estoque-pecas')
 @bp.route('/cadastro',methods=['GET','POST'])
 def cadastro():
     pode('OPERADOR')
