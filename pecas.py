@@ -207,8 +207,14 @@ def contagem(ident):
     pode('OPERADOR'); inv=db.get_or_404(InventarioPecas,ident)
     if request.method=='POST':
         if inv.status!='EM_CONFERENCIA': abort(409)
-        p=db.session.get(PecaMestre,request.form.get('peca_id',type=int)); loc=db.session.get(LocalizacaoPeca,request.form.get('localizacao_id',type=int))
-        if not p or not loc: flash('Selecione peça e localização válidas.','danger')
+        p=db.session.get(PecaMestre,request.form.get('peca_id',type=int))
+        localizacao_manual=request.form.get('localizacao_manual','').strip().upper()
+        loc=db.session.scalar(select(LocalizacaoPeca).where(LocalizacaoPeca.codigo==localizacao_manual,LocalizacaoPeca.ativo.is_(True))) if localizacao_manual else db.session.get(LocalizacaoPeca,request.form.get('localizacao_id',type=int))
+        if not loc and localizacao_manual:
+            loc=LocalizacaoPeca(codigo=localizacao_manual)
+            db.session.add(loc)
+            db.session.flush()
+        if not p or not loc: flash('Selecione uma peca cadastrada e informe a localizacao.','danger')
         else:
             try:
                 qty=int(request.form.get('quantidade',''))
