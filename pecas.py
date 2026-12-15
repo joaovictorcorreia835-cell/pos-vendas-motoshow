@@ -240,6 +240,15 @@ def fechar(ident):
     if inv.status!='AGUARDANDO_VALIDACAO': flash('Gere e decida as divergências antes de encerrar.','danger');return redirect(url_for('.divergencias',ident=ident))
     if db.session.scalar(select(func.count()).select_from(DivergenciaPeca).where(DivergenciaPeca.inventario_id==ident,DivergenciaPeca.status=='AGUARDANDO_ANALISE')): flash('Existem divergências aguardando análise.','danger');return redirect(url_for('.divergencias',ident=ident))
     inv.status='ENCERRADO';inv.encerrado_em=datetime.now();inv.encerrado_por=g.usuario.login;audit('ENCERRAMENTO DE INVENTÁRIO',inv=inv);db.session.commit();flash('Inventário encerrado; contagens preservadas.','success');return redirect(url_for('.divergencias',ident=ident))
+@bp.post('/inventarios/<int:ident>/cancelar')
+def cancelar(ident):
+    pode('GESTOR');inv=db.get_or_404(InventarioPecas,ident)
+    if inv.status!='EM_CONFERENCIA': flash('Somente inventarios em conferencia podem ser cancelados.','warning')
+    else:
+        inv.status='CANCELADO';inv.encerrado_em=datetime.now();inv.encerrado_por=g.usuario.login
+        audit('CANCELAMENTO DE INVENTARIO',inv=inv,obs='Inventario cancelado; leituras e fotos preservadas para auditoria.')
+        db.session.commit();flash('Inventario cancelado. Voce ja pode iniciar outro.','success')
+    return redirect(url_for('.painel'))
 @bp.get('/inventarios/<int:ident>/divergencias')
 def divergencias(ident):
     pode();inv=db.get_or_404(InventarioPecas,ident); pcs=db.session.scalars(select(PecaMestre).where(PecaMestre.ativo.is_(True))).all(); totals=dict(db.session.execute(select(ContagemPeca.peca_id,func.sum(ContagemPeca.quantidade)).where(ContagemPeca.inventario_id==ident).group_by(ContagemPeca.peca_id)).all())
