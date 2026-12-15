@@ -6,7 +6,7 @@ from flask import Blueprint, abort, flash, g, redirect, render_template, request
 from sqlalchemy import select, func
 from sqlalchemy.exc import IntegrityError
 from models import db, Usuario
-from pecas_models import PecaMestre, LocalizacaoPeca, InventarioPecas, ContagemPeca, AuditoriaPecas, DivergenciaPeca, PermissaoPecas
+from pecas_models import PecaMestre, LocalizacaoPeca, InventarioPecas, ContagemPeca, LeituraInventarioPeca, AuditoriaPecas, DivergenciaPeca, PermissaoPecas
 
 bp=Blueprint('pecas_inventario',__name__,url_prefix='/estoque-pecas')
 logger=logging.getLogger(__name__)
@@ -163,9 +163,12 @@ def permissoes():
     return render_template('pecas_permissoes.html',page='estoque-pecas',usuarios=db.session.scalars(select(Usuario).order_by(Usuario.login)).all(),perms=perms)
 @bp.get('/relatorios/<int:ident>')
 def relatorio(ident):
-    pode();inv=db.get_or_404(InventarioPecas,ident)
-    rows=db.session.execute(select(PecaMestre.codigo,PecaMestre.codigo_barras,func.sum(ContagemPeca.quantidade)).join(ContagemPeca,ContagemPeca.peca_id==PecaMestre.id).where(ContagemPeca.inventario_id==ident).group_by(PecaMestre.id,PecaMestre.codigo,PecaMestre.codigo_barras).order_by(PecaMestre.codigo_barras,PecaMestre.codigo)).all()
-    data=[[reference or code,quantity] for code,reference,quantity in rows]
+    pode();inv=db.get_or_404(InventarioPecas,ident);totals={}
+    for code,reference,quantity in db.session.execute(select(PecaMestre.codigo,PecaMestre.codigo_barras,func.sum(ContagemPeca.quantidade)).join(ContagemPeca,ContagemPeca.peca_id==PecaMestre.id).where(ContagemPeca.inventario_id==ident).group_by(PecaMestre.id,PecaMestre.codigo,PecaMestre.codigo_barras)):
+        key=reference or code;totals[key]=totals.get(key,0)+quantity
+    for reference,quantity in db.session.execute(select(LeituraInventarioPeca.referencia,func.sum(LeituraInventarioPeca.quantidade)).where(LeituraInventarioPeca.inventario_id==ident).group_by(LeituraInventarioPeca.referencia)):
+        totals[reference]=totals.get(reference,0)+quantity
+    data=[[reference,totals[reference]] for reference in sorted(totals)]
     if request.args.get('export')=='xlsx':
         from exportacoes import workbook_response
         return workbook_response('Inventario de pecas',['Referencia','Quantidade'],data,f'inventario_pecas_{inv.codigo}.xlsx',set(),set(),{2})
@@ -219,22 +222,18 @@ def contagem(ident):
     if request.method=='POST':
         if inv.status!='EM_CONFERENCIA': abort(409)
         referencia=request.form.get('referencia','').strip().upper()
-        p=peca_por_referencia(referencia) if referencia else db.session.get(PecaMestre,request.form.get('peca_id',type=int))
-        loc=db.session.scalar(select(LocalizacaoPeca).where(LocalizacaoPeca.codigo=='SEM_LOCALIZACAO')) if p and referencia else db.session.get(LocalizacaoPeca,request.form.get('localizacao_id',type=int)) if p else None
-        if p and referencia and not loc:
-            loc=LocalizacaoPeca(codigo='SEM_LOCALIZACAO');db.session.add(loc);db.session.flush()
-        if not p or not loc: flash('Anexe uma foto legivel ou informe a referencia lida.','danger')
+        if not referencia: flash('A referencia lida na foto e obrigatoria.','danger')
         else:
             try:
                 qty=int(request.form.get('quantidade',''))
-                if qty<0: raise ValueError()
-                row=db.session.scalar(select(ContagemPeca).where(ContagemPeca.inventario_id==inv.id,ContagemPeca.peca_id==p.id,ContagemPeca.localizacao_id==loc.id)); old=row.quantidade if row else None
+                if qty<0: raise ValueError('Quantidade invalida.')
                 evidence,evidence_type=image(request.files.get('evidencia'))
-                if row: row.quantidade=qty;row.conferido_em=datetime.now();row.conferido_por=g.usuario.login;row.evidencia=evidence or row.evidencia;row.evidencia_tipo=evidence_type or row.evidencia_tipo
-                else: row=ContagemPeca(inventario_id=inv.id,peca_id=p.id,localizacao_id=loc.id,quantidade=qty,conferido_por=g.usuario.login,evidencia=evidence,evidencia_tipo=evidence_type);db.session.add(row)
-                audit('CONTAGEM DE PECA',p,inv,{'quantidade':old},{'quantidade':qty,'referencia':referencia or p.codigo_barras or p.codigo},request.form.get('observacao',''));db.session.commit();flash('Contagem registrada.','success')
-            except ValueError: flash('Quantidade invalida.','danger')
-    rows=db.session.scalars(select(ContagemPeca).where(ContagemPeca.inventario_id==inv.id).order_by(ContagemPeca.id.desc())).all();return render_template('pecas_inventario.html',page='estoque-pecas',tab='contagem',inv=inv,rows=rows,pecas=[],locais=[])
+                if not evidence: raise ValueError('Anexe a foto da etiqueta.')
+                db.session.add(LeituraInventarioPeca(inventario_id=inv.id,referencia=referencia[:120],quantidade=qty,evidencia=evidence,evidencia_tipo=evidence_type,conferido_por=g.usuario.login))
+                audit('LEITURA DE REFERENCIA POR FOTO',inv=inv,novo={'referencia':referencia,'quantidade':qty},obs='Foto anexada como evidencia; sem cadastro mestre de peca.')
+                db.session.commit();flash('Leitura registrada.','success')
+            except ValueError as error: flash(str(error),'danger')
+    rows=db.session.scalars(select(LeituraInventarioPeca).where(LeituraInventarioPeca.inventario_id==inv.id).order_by(LeituraInventarioPeca.id.desc())).all();return render_template('pecas_inventario.html',page='estoque-pecas',tab='contagem',inv=inv,rows=rows,pecas=[],locais=[])
 @bp.post('/inventarios/<int:ident>/fechar')
 def fechar(ident):
     pode('GESTOR');inv=db.get_or_404(InventarioPecas,ident)
