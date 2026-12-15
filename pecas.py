@@ -260,3 +260,8 @@ def evidencia(ident):
     if not row.evidencia: abort(404)
     return send_file(io.BytesIO(row.evidencia),mimetype=row.evidencia_tipo or 'application/octet-stream')
 
+
+@bp.get('/leituras/<int:ident>/evidencia')
+def evidencia_leitura(ident):
+    pode(); row=db.get_or_404(LeituraInventarioPeca,ident)
+    return send_file(io.BytesIO(row.evidencia),mimetype=row.evidencia_tipo or 'application/octet-stream')
