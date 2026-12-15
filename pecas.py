@@ -153,14 +153,15 @@ def permissoes():
     return render_template('pecas_permissoes.html',page='estoque-pecas',usuarios=db.session.scalars(select(Usuario).order_by(Usuario.login)).all(),perms=perms)
 @bp.get('/relatorios/<int:ident>')
 def relatorio(ident):
-    pode();inv=db.get_or_404(InventarioPecas,ident); totals=dict(db.session.execute(select(ContagemPeca.peca_id,func.sum(ContagemPeca.quantidade)).where(ContagemPeca.inventario_id==ident).group_by(ContagemPeca.peca_id)).all());pcs=db.session.scalars(select(PecaMestre).where(PecaMestre.ativo.is_(True))).all()
-    data=[[p.codigo,p.descricao,p.saldo_referencia,totals.get(p.id,0),totals.get(p.id,0)-p.saldo_referencia] for p in pcs]
+    pode();inv=db.get_or_404(InventarioPecas,ident)
+    rows=db.session.execute(select(PecaMestre.codigo,PecaMestre.codigo_barras,func.sum(ContagemPeca.quantidade)).join(ContagemPeca,ContagemPeca.peca_id==PecaMestre.id).where(ContagemPeca.inventario_id==ident).group_by(PecaMestre.id,PecaMestre.codigo,PecaMestre.codigo_barras).order_by(PecaMestre.codigo_barras,PecaMestre.codigo)).all()
+    data=[[reference or code,quantity] for code,reference,quantity in rows]
     if request.args.get('export')=='xlsx':
         from exportacoes import workbook_response
-        return workbook_response('Inventário de peças',['Código','Descrição','Referência','Físico','Diferença'],data,f'inventario_pecas_{inv.codigo}.xlsx',set(),set(),{3,4,5})
+        return workbook_response('Inventario de pecas',['Referencia','Quantidade'],data,f'inventario_pecas_{inv.codigo}.xlsx',set(),set(),{2})
     if request.args.get('export')=='pdf':
         from reportlab.lib.pagesizes import A4;from reportlab.platypus import SimpleDocTemplate,Table
-        stream=io.BytesIO();SimpleDocTemplate(stream,pagesize=A4).build([Table([['Código','Descrição','Referência','Físico','Diferença']]+data,repeatRows=1)]);stream.seek(0);return send_file(stream,as_attachment=True,download_name=f'inventario_pecas_{inv.codigo}.pdf',mimetype='application/pdf')
+        stream=io.BytesIO();SimpleDocTemplate(stream,pagesize=A4).build([Table([['Referencia','Quantidade']]+data,repeatRows=1)]);stream.seek(0);return send_file(stream,as_attachment=True,download_name=f'inventario_pecas_{inv.codigo}.pdf',mimetype='application/pdf')
     return jsonify(inventario=inv.codigo,linhas=data)
 @bp.get('/relatorios/<int:ident>/divergencias/<status>')
 def relatorio_divergencias(ident,status):
@@ -207,14 +208,12 @@ def contagem(ident):
     pode('OPERADOR'); inv=db.get_or_404(InventarioPecas,ident)
     if request.method=='POST':
         if inv.status!='EM_CONFERENCIA': abort(409)
-        p=db.session.get(PecaMestre,request.form.get('peca_id',type=int))
-        localizacao_manual=request.form.get('localizacao_manual','').strip().upper()
-        loc=db.session.scalar(select(LocalizacaoPeca).where(LocalizacaoPeca.codigo==localizacao_manual,LocalizacaoPeca.ativo.is_(True))) if localizacao_manual else db.session.get(LocalizacaoPeca,request.form.get('localizacao_id',type=int))
-        if not loc and localizacao_manual:
-            loc=LocalizacaoPeca(codigo=localizacao_manual)
-            db.session.add(loc)
-            db.session.flush()
-        if not p or not loc: flash('Selecione uma peca cadastrada e informe a localizacao.','danger')
+        referencia=request.form.get('referencia','').strip().upper()
+        p=db.session.scalar(select(PecaMestre).where(db.or_(PecaMestre.codigo==referencia,PecaMestre.codigo_barras==referencia))) if referencia else db.session.get(PecaMestre,request.form.get('peca_id',type=int))
+        loc=db.session.scalar(select(LocalizacaoPeca).where(LocalizacaoPeca.codigo=='SEM_LOCALIZACAO')) if p and referencia else db.session.get(LocalizacaoPeca,request.form.get('localizacao_id',type=int)) if p else None
+        if p and referencia and not loc:
+            loc=LocalizacaoPeca(codigo='SEM_LOCALIZACAO');db.session.add(loc);db.session.flush()
+        if not p or not loc: flash('Referencia nao encontrada. Tire outra foto mais nitida.','danger')
         else:
             try:
                 qty=int(request.form.get('quantidade',''))
@@ -223,9 +222,9 @@ def contagem(ident):
                 evidence,evidence_type=image(request.files.get('evidencia'))
                 if row: row.quantidade=qty;row.conferido_em=datetime.now();row.conferido_por=g.usuario.login;row.evidencia=evidence or row.evidencia;row.evidencia_tipo=evidence_type or row.evidencia_tipo
                 else: row=ContagemPeca(inventario_id=inv.id,peca_id=p.id,localizacao_id=loc.id,quantidade=qty,conferido_por=g.usuario.login,evidencia=evidence,evidencia_tipo=evidence_type);db.session.add(row)
-                audit('CONTAGEM DE PEÇA',p,inv,{'quantidade':old},{'quantidade':qty,'localizacao':loc.codigo},request.form.get('observacao',''));db.session.commit();flash('Contagem registrada com auditoria.','success')
-            except ValueError: flash('Quantidade inválida.','danger')
-    rows=db.session.scalars(select(ContagemPeca).where(ContagemPeca.inventario_id==inv.id).order_by(ContagemPeca.id.desc())).all();return render_template('pecas_inventario.html',page='estoque-pecas',tab='contagem',inv=inv,rows=rows,pecas=db.session.scalars(select(PecaMestre).where(PecaMestre.ativo.is_(True)).order_by(PecaMestre.codigo)).all(),locais=db.session.scalars(select(LocalizacaoPeca).where(LocalizacaoPeca.ativo.is_(True))).all())
+                audit('CONTAGEM DE PECA',p,inv,{'quantidade':old},{'quantidade':qty,'referencia':referencia or p.codigo_barras or p.codigo},request.form.get('observacao',''));db.session.commit();flash('Contagem registrada.','success')
+            except ValueError: flash('Quantidade invalida.','danger')
+    rows=db.session.scalars(select(ContagemPeca).where(ContagemPeca.inventario_id==inv.id).order_by(ContagemPeca.id.desc())).all();return render_template('pecas_inventario.html',page='estoque-pecas',tab='contagem',inv=inv,rows=rows,pecas=[],locais=[])
 @bp.post('/inventarios/<int:ident>/fechar')
 def fechar(ident):
     pode('GESTOR');inv=db.get_or_404(InventarioPecas,ident)
