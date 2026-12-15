@@ -74,11 +74,9 @@ def extrair_cadastro_pdf(upload):
     return rows
 @bp.get('/')
 def painel():
-    pode(); inv=active(); total=db.session.scalar(select(func.count()).select_from(PecaMestre).where(PecaMestre.ativo.is_(True))) or 0
-    counted=db.session.scalar(select(func.count(func.distinct(ContagemPeca.peca_id))).where(ContagemPeca.inventario_id==inv.id)) if inv else 0
-    reference=db.session.scalar(select(func.coalesce(func.sum(PecaMestre.saldo_referencia),0))) or 0
-    physical=db.session.scalar(select(func.coalesce(func.sum(ContagemPeca.quantidade),0)).where(ContagemPeca.inventario_id==inv.id)) if inv else 0
-    return render_template('pecas_inventario.html',page='estoque-pecas',tab='painel',inv=inv,total=total,counted=counted,reference=reference,physical=physical,rows=[])
+    pode()
+    inventarios=db.session.scalars(select(InventarioPecas).where(InventarioPecas.status.in_(['EM_CONFERENCIA','AGUARDANDO_VALIDACAO'])).order_by(InventarioPecas.aberto_em.desc())).all()
+    return render_template('pecas_inventario.html',page='estoque-pecas',tab='painel',inv=active(),inventarios=inventarios,rows=[])
 @bp.route('/importar-cadastro',methods=['GET','POST'])
 def importar_cadastro():
     pode('GESTOR')
@@ -214,8 +212,8 @@ def localizacoes():
 @bp.post('/inventarios/novo')
 def novo():
     pode('GESTOR')
-    if active(): flash('Já existe um inventário aberto.','warning');return redirect(url_for('.contagem',ident=active().id))
-    inv=InventarioPecas(codigo='PEC-'+datetime.now().strftime('%Y%m%d%H%M%S'),nome=request.form.get('nome','Inventário de peças').strip()[:200] or 'Inventário de peças',aberto_por=g.usuario.login);db.session.add(inv);db.session.flush();audit('ABERTURA DE INVENTÁRIO',inv=inv);db.session.commit();return redirect(url_for('.contagem',ident=inv.id))
+    inv=InventarioPecas(codigo='PEC-'+datetime.now().strftime('%Y%m%d%H%M%S%f'),nome=request.form.get('nome','Inventário de peças').strip()[:200] or 'Inventário de peças',aberto_por=g.usuario.login)
+    db.session.add(inv);db.session.flush();audit('ABERTURA DE INVENTÁRIO',inv=inv);db.session.commit();return redirect(url_for('.contagem',ident=inv.id))
 @bp.route('/inventarios/<int:ident>',methods=['GET','POST'])
 def contagem(ident):
     pode('OPERADOR'); inv=db.get_or_404(InventarioPecas,ident)
