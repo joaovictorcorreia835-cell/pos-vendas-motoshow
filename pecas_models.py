@@ -56,6 +56,17 @@ class ContagemPeca(db.Model):
     localizacao=db.relationship('LocalizacaoPeca')
     __table_args__=(db.UniqueConstraint('inventario_id','peca_id','localizacao_id'),)
 
+class LeituraInventarioPeca(db.Model):
+    """Leitura simples: referencia, quantidade e foto, sem cadastro mestre."""
+    id=db.Column(db.Integer,primary_key=True)
+    inventario_id=db.Column(db.Integer,db.ForeignKey('inventario_pecas.id'),nullable=False,index=True)
+    referencia=db.Column(db.String(120),nullable=False,index=True)
+    quantidade=db.Column(db.Integer,nullable=False)
+    evidencia=db.Column(db.LargeBinary,nullable=False)
+    evidencia_tipo=db.Column(db.String(100),nullable=False)
+    conferido_em=db.Column(db.DateTime,nullable=False,default=agora)
+    conferido_por=db.Column(db.String(100),nullable=False)
+
 class AuditoriaPecas(db.Model):
     id=db.Column(db.Integer,primary_key=True)
     inventario_id=db.Column(db.Integer,db.ForeignKey('inventario_pecas.id'),index=True)
