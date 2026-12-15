@@ -21,6 +21,16 @@ def pode(nivel='LEITURA'):
 def audit(acao,peca=None,inv=None,anterior=None,novo=None,obs=''):
     db.session.add(AuditoriaPecas(acao=acao,peca_id=peca.id if peca else None,inventario_id=inv.id if inv else None,usuario=g.usuario.login,anterior=anterior or {},novo=novo or {},observacao=obs))
 def active(): return db.session.scalar(select(InventarioPecas).where(InventarioPecas.status.in_(['EM_CONFERENCIA','AGUARDANDO_VALIDACAO'])).order_by(InventarioPecas.id.desc()))
+def peca_por_referencia(referencia):
+    """Mantem a referencia lida e a foto de origem sem exigir descricao."""
+    referencia=referencia.strip().upper()
+    if not referencia: return None
+    part=db.session.scalar(select(PecaMestre).where(db.or_(PecaMestre.codigo==referencia,PecaMestre.codigo_barras==referencia)))
+    if part: return part
+    part=PecaMestre(codigo=('FOTO-'+referencia)[:80],codigo_barras=referencia[:120],descricao='',saldo_referencia=0,observacao='Origem: leitura de foto confirmada no inventario; descricao nao informada.',criado_por=g.usuario.login)
+    db.session.add(part);db.session.flush()
+    audit('REFERENCIA REGISTRADA POR FOTO',part,novo={'referencia':referencia,'origem':'foto confirmada pelo usuario'})
+    return part
 def image(upload):
     if not upload or not upload.filename:return None,None
     declared=upload.mimetype
@@ -209,11 +219,11 @@ def contagem(ident):
     if request.method=='POST':
         if inv.status!='EM_CONFERENCIA': abort(409)
         referencia=request.form.get('referencia','').strip().upper()
-        p=db.session.scalar(select(PecaMestre).where(db.or_(PecaMestre.codigo==referencia,PecaMestre.codigo_barras==referencia))) if referencia else db.session.get(PecaMestre,request.form.get('peca_id',type=int))
+        p=peca_por_referencia(referencia) if referencia else db.session.get(PecaMestre,request.form.get('peca_id',type=int))
         loc=db.session.scalar(select(LocalizacaoPeca).where(LocalizacaoPeca.codigo=='SEM_LOCALIZACAO')) if p and referencia else db.session.get(LocalizacaoPeca,request.form.get('localizacao_id',type=int)) if p else None
         if p and referencia and not loc:
             loc=LocalizacaoPeca(codigo='SEM_LOCALIZACAO');db.session.add(loc);db.session.flush()
-        if not p or not loc: flash('Referencia nao encontrada. Tire outra foto mais nitida.','danger')
+        if not p or not loc: flash('Anexe uma foto legivel ou informe a referencia lida.','danger')
         else:
             try:
                 qty=int(request.form.get('quantidade',''))
