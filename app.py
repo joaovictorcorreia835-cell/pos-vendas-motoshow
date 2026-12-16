@@ -46,6 +46,8 @@ def create_app(database=None):
     from pecas import bp as pecas_bp
     app.register_blueprint(pecas_bp)
     import pecas_models
+    from crm_revisoes import bp as crm_revisoes_bp
+    app.register_blueprint(crm_revisoes_bp)
     with app.app_context():
         from schema_inventario import preparar_backup
         preparar_backup()
