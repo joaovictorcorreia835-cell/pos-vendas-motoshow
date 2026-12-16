@@ -1,0 +1,101 @@
+{% extends 'base.html' %}
+{% macro cards(valores) %}
+<div class="crm-kpis">
+{% for chave,label,icone in [('total','Clientes na lista','people'),('enviados','Enviados ao WhatsApp','send'),('respondidos','Responderam','chat-dots'),('agendados','Agendamentos vinculados','calendar-check'),('realizados','Revisões concluídas no Bot','check-circle'),('followups','Lembretes enviados','bell')] %}
+  <article class="kpi {{ ['slate','blue','orange','green','green','purple'][loop.index0] }}">
+    <div class="kpi-title"><i class="bi bi-{{icone}}"></i> <b>{{label}}</b></div>
+    <strong class="kpi-count">{{valores.get(chave,0)}}</strong>
+  </article>
+{% endfor %}
+</div>
+{% endmacro %}
+{% block content %}
+<style>
+.crm-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:12px;margin-bottom:16px}
+.crm-controls{display:flex;gap:12px;align-items:end;flex-wrap:wrap}.crm-controls label{display:flex;flex-direction:column;gap:5px;min-width:150px}.crm-controls input[type=checkbox]{width:auto}
+.crm-note{color:inherit;opacity:.85;margin-top:10px}.crm-funil{display:grid;gap:8px}.crm-funil>div{display:grid;grid-template-columns:130px 1fr 65px;gap:12px;align-items:center}.crm-funil progress{width:100%;height:16px;accent-color:#00b987}
+.crm-table th,.crm-table td{text-align:left;white-space:normal;min-width:83px}.crm-table td:first-child{min-width:145px}.crm-actions{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.crm-chip{display:inline-block;padding:4px 8px;border:1px solid currentColor;border-radius:6px;font-size:.8rem;font-weight:600}.crm-chip.ENVIADO,.crm-chip.ATIVA{color:#32c98a}.crm-chip.INCERTO,.crm-chip.PAUSADA{color:#e8ae42}.crm-chip.BLOQUEADO,.crm-chip.CANCELADA{color:#ee8d82}
+</style>
+<div class="page-title">
+  <h2><i class="bi bi-chat-dots"></i> CRM — Chamamento de Revisões</h2>
+  <p>Campanhas, fila de WhatsApp e agendamentos do Yamaha Bot.</p>
+</div>
+{% if erro %}
+  <section class="panel"><div class="alert alert-warning" role="alert">{{erro}}</div><a class="btn btn-outline-info" href="{{url_for('.painel')}}">Tentar novamente</a></section>
+{% else %}
+<div class="panel crm-actions">
+  <span class="crm-chip {{'ATIVA' if bot.disparos_liberados else 'PAUSADA'}}">{{'Disparos habilitados no Bot' if bot.disparos_liberados else 'Disparos desligados no Bot'}}</span>
+  <span>Seg–sáb, 08h–18h (Brasília) • intervalo mínimo 90 s • 25 tentativas por lote</span>
+  <a class="btn btn-outline-info" href="{{url_for('.painel')}}">Visão geral</a>
+  {% if campanha %}<a class="btn btn-outline-info" href="{{url_for('.detalhe',ident=campanha.id)}}">Atualizar</a>{% endif %}
+</div>
+{% if campanha %}
+<section class="panel">
+  <div class="crm-actions"><h2>{{campanha.nome}}</h2><span class="crm-chip {{campanha.status}}">{{campanha.status}}</span></div>
+  <p>{{campanha.unidade}} · Criada por {{campanha.operador}} · {{campanha.criado_em[:10]}}</p>
+  <div class="crm-actions">
+    {% if campanha.status in ['RASCUNHO','PAUSADA'] %}
+    <form method="post" action="{{url_for('.acao',ident=campanha.id)}}" class="crm-actions">
+      <input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="acao" value="iniciar">
+      <label><input type="checkbox" name="confirmado" value="sim" required> Revisei a lista e autorizo os disparos desta campanha</label>
+      <button class="btn btn-primary" {% if not bot.disparos_liberados %}disabled{% endif %}>{{'Retomar' if campanha.status=='PAUSADA' else 'Iniciar campanha'}}</button>
+    </form>
+    {% elif campanha.status=='ATIVA' %}
+    <form method="post" action="{{url_for('.acao',ident=campanha.id)}}" class="crm-actions"><input type="hidden" name="csrf" value="{{csrf}}"><button class="btn btn-warning" name="acao" value="pausar">Pausar campanha</button></form>
+    {% endif %}
+    {% if campanha.status in ['RASCUNHO','ATIVA','PAUSADA'] %}
+    <form method="post" action="{{url_for('.acao',ident=campanha.id)}}"><input type="hidden" name="csrf" value="{{csrf}}"><button class="btn btn-outline-danger" name="acao" value="cancelar" onclick="return confirm('Cancelar todos os contatos e lembretes pendentes desta campanha?')">Cancelar campanha</button></form>
+    {% endif %}
+  </div>
+  <p class="crm-note">Pausar ou cancelar interrompe a fila; uma mensagem já em trânsito pode ser concluída. Resultado incerto não será reenviado automaticamente.</p>
+</section>
+{{cards(campanha)}}
+<section class="panel">
+  <h2>Funil de acompanhamento</h2>
+  <div class="crm-funil">
+    {% for chave,label in [('total','Na lista'),('enviados','Enviados'),('respondidos','Responderam'),('agendados','Agendados'),('realizados','Concluídos')] %}
+    <div><span>{{label}}</span><progress value="{{campanha[chave]}}" max="{{campanha.total or 1}}"></progress><strong>{{campanha[chave]}}</strong></div>
+    {% endfor %}
+  </div>
+  <p class="crm-note">Envio significa aceite pela Z-API, não confirmação de leitura. Revisão concluída depende do status do agendamento no Bot; faturamento por OS ainda não está vinculado.</p>
+</section>
+<section class="panel">
+  <div class="crm-actions"><h2>Fila e histórico</h2>
+    <form method="get" class="crm-controls"><label>Status<select name="status"><option value="">Todos</option>{% for s in ['PENDENTE','ENVIANDO','ENVIADO','BLOQUEADO','INCERTO','CANCELADO'] %}<option {% if filtro==s %}selected{% endif %}>{{s}}</option>{% endfor %}</select></label><button class="btn btn-outline-info">Filtrar</button></form>
+  </div>
+  <p class="crm-note">{{campanha.estados.get('PENDENTE',0)}} pendentes · {{campanha.estados.get('INCERTO',0)}} com resultado incerto · {{campanha.estados.get('BLOQUEADO',0)}} bloqueados</p>
+  <div class="table-scroll"><table class="crm-table"><thead><tr><th>Cliente / telefone</th><th>Moto / revisão</th><th>Envio</th><th>Retorno</th><th>Lembrete</th><th>Agendamento</th></tr></thead><tbody>
+  {% for c in contatos %}
+  <tr><td><b>{{c.nome}}</b><br>{{c.telefone}}</td><td>{{c.modelo}}<br>{{c.periodo}}</td><td><span class="crm-chip {{c.status}}">{{c.status}}</span><br>{{c.motivo or ''}}{% if c.enviado_em %}<br>{{c.enviado_em.replace('T',' ')}}{% endif %}</td><td>{{c.retorno or '—'}}{% if c.resposta_em %}<br>{{c.resposta_em.replace('T',' ')}}{% endif %}</td><td>{{c.followup}}{% if c.followup_em %}<br>{{c.followup_em.replace('T',' ')}}{% endif %}</td><td>{{c.protocolo or '—'}}{% if c.protocolo %}<br>{{c.agendamento_status}} · {{c.data_agendada or ''}} {{c.horario or ''}}{% endif %}</td></tr>
+  {% else %}<tr><td colspan="6">Nenhum contato para este filtro.</td></tr>{% endfor %}
+  </tbody></table></div>
+</section>
+{% else %}
+{{cards(totais)}}
+<section class="panel">
+  <h2>Nova campanha</h2>
+  <p>Importe clientes já identificados para revisão. O arquivo cria um rascunho: nenhum contato é enviado automaticamente na importação.</p>
+  <form method="post" action="{{url_for('.criar')}}" enctype="multipart/form-data">
+    <input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="ident" value="{{ident}}">
+    <div class="crm-controls">
+      <label>Nome da campanha<input name="nome" maxlength="120" required placeholder="Ex.: Revisões de dezembro"></label>
+      <label>Unidade<select name="unidade" required>{% for u in bot.unidades %}<option {% if unidade==u or config.unidade==u %}selected{% endif %}>{{u}}</option>{% endfor %}</select></label>
+      <label>Planilha (.xlsx ou .csv)<input type="file" name="arquivo" required accept=".xlsx,.csv"></label>
+      <a href="{{url_for('.modelo')}}" class="btn btn-outline-info">Baixar modelo CSV</a>
+    </div>
+    <p><label><input type="checkbox" name="autorizado" value="sim" required> Confirmo que os clientes da lista autorizaram o contato por WhatsApp e que a lista está atualizada.</label></p>
+    <button class="btn btn-primary">Importar como rascunho</button>
+  </form>
+</section>
+<section class="panel">
+  <div class="crm-actions"><h2>Campanhas recentes</h2><form method="get" class="crm-controls"><label>Unidade<select name="unidade"><option value="">Todas</option>{% for u in bot.unidades %}<option {% if unidade==u %}selected{% endif %}>{{u}}</option>{% endfor %}</select></label><button class="btn btn-outline-info">Filtrar</button></form></div>
+  <p class="crm-note">Indicadores somam as últimas 100 campanhas do filtro, incluindo clientes de campanhas diferentes.</p>
+  <div class="table-scroll"><table class="crm-table"><thead><tr><th>Campanha</th><th>Unidade</th><th>Status</th><th>Contatos</th><th>Pendentes</th><th>Enviados</th><th>Agendados</th><th></th></tr></thead><tbody>
+  {% for c in campanhas %}
+  <tr><td>{{c.nome}}</td><td>{{c.unidade}}</td><td><span class="crm-chip {{c.status}}">{{c.status}}</span></td><td>{{c.total}}</td><td>{{c.estados.get('PENDENTE',0)}}</td><td>{{c.enviados}}</td><td>{{c.agendados}}</td><td><a class="btn btn-outline-info" href="{{url_for('.detalhe',ident=c.id)}}">Abrir</a></td></tr>
+  {% else %}<tr><td colspan="8">Nenhuma campanha cadastrada.</td></tr>{% endfor %}
+  </tbody></table></div>
+</section>
+{% endif %}{% endif %}
+{% endblock %}
