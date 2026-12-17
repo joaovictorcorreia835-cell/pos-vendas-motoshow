@@ -173,6 +173,10 @@ def create_app(database=None):
             flash(result[0].get_json()['error'],'danger')
             result=dashboard_data({'periodo':'mes'})
         return render_template('dashboard.html',page='dashboard',default_period='mes',initial=result.get_json())
+
+    @app.get('/crm')
+    def crm():
+        return render_template('crm.html', page='crm', crm_url=os.environ.get('MOTOSHOW_CRM_URL', 'https://motoshow-crm.onrender.com'))
     @app.get('/api/dashboard')
     def dashboard_data(args=None):
         args=request.args if args is None else args
