@@ -309,6 +309,57 @@ def create_app(database=None):
             except (ValueError,InvalidOperation,KeyError) as e: db.session.rollback(); flash(str(e),'danger')
             except IntegrityError: db.session.rollback(); flash('Número de OS ou CPF já cadastrado.','danger')
         return render_template('lancamento.html',p=p,page='lancamento',now=datetime.now(),clientes=db.session.scalars(db.select(Cliente).order_by(Cliente.nome)).all())
+
+    @app.route('/importar-atendimentos',methods=['GET','POST'])
+    def importar_atendimentos():
+        usuario=db.session.get(Usuario,session.get('usuario_id'))
+        if not usuario or not usuario.administrador: abort(403)
+        if request.method=='GET':
+            return ('<h1>Importar atendimentos</h1>'
+                    '<p>CSV separado por ponto e vírgula com colunas: data;os;cliente;telefone;modelo;chassi;tipo;status;consultor;pecas;mao_obra. '
+                    'OS já lançadas são ignoradas (sem duplicar).</p>'
+                    '<form method="post" enctype="multipart/form-data">'
+                    f'<input type="hidden" name="csrf" value="{session.get("csrf","")}">'
+                    '<input type="file" name="arquivo" accept=".csv" required> '
+                    '<button type="submit">Importar</button></form>')
+        uploaded=request.files.get('arquivo')
+        if not uploaded: abort(400,description='Selecione o arquivo CSV.')
+        import csv as _csv
+        text=uploaded.read().decode('utf-8-sig')
+        rows=list(_csv.DictReader(io.StringIO(text),delimiter=';'))
+        existentes={n for (n,) in db.session.execute(db.select(OrdemServico.numero)).all()}
+        criados=ignorados=0
+        for r in rows:
+            numero=(r.get('os') or '').strip()
+            nome=(r.get('cliente') or '').strip()
+            tipo=(r.get('tipo') or '').strip(); status=(r.get('status') or '').strip()
+            if not numero or numero in existentes or not nome or tipo not in TIPOS or status not in STATUS:
+                ignorados+=1; continue
+            try:
+                dia=datetime.strptime((r.get('data') or '').strip(),'%d/%m/%Y')
+                pecas=int((Decimal((r.get('pecas') or '0').replace('.','').replace(',','.') or '0').quantize(Decimal('.01')))*100)
+                mao=int((Decimal((r.get('mao_obra') or '0').replace('.','').replace(',','.') or '0').quantize(Decimal('.01')))*100)
+            except (ValueError,InvalidOperation):
+                ignorados+=1; continue
+            phone=re.sub(r'\D','',r.get('telefone') or '')
+            client=db.session.scalar(db.select(Cliente).where(Cliente.nome==nome,Cliente.telefone==phone)) if phone else None
+            if not client:
+                client=Cliente(nome=nome,telefone=phone,modelo=(r.get('modelo') or '').strip(),moto=(r.get('modelo') or '').strip(),chassi=(r.get('chassi') or '').strip())
+                db.session.add(client); db.session.flush()
+            consultor=None; nome_consultor=(r.get('consultor') or '').strip()
+            if nome_consultor:
+                consultor=db.session.scalar(db.select(Consultor).where(Consultor.nome==nome_consultor))
+                if not consultor:
+                    consultor=Consultor(nome=nome_consultor); db.session.add(consultor); db.session.flush()
+            passagem=Passagem(cliente=client,data=dia,tipo=tipo,status=status,unidade='Parauapebas',consultor=consultor,modelo=(r.get('modelo') or '').strip())
+            passagem.ordem=OrdemServico(numero=numero)
+            passagem.itens=[ItemOrdem(categoria='Peças (Balcão)',centavos=max(pecas,0)),ItemOrdem(categoria='Mão de obra',centavos=max(mao,0))]
+            if tipo=='Garantia': passagem.garantia=Garantia()
+            if tipo=='Seguro': passagem.seguro=Seguro()
+            db.session.add(passagem); existentes.add(numero); criados+=1
+        db.session.commit()
+        return f'<h1>Importação concluída</h1><p>Criados: {criados}. Ignorados (duplicados ou inválidos): {ignorados}.</p><p><a href="/">Voltar ao painel</a></p>'
+
     @app.post('/excluir/<int:ident>')
     def excluir(ident):
         db.session.delete(db.get_or_404(Passagem,ident)); db.session.commit(); flash('Lançamento excluído.','success'); return redirect(url_for('listagem',page='passagens'))
